@@ -1,36 +1,112 @@
 from flask import Blueprint, request, jsonify
-from .service import RutaService
-from app.common.schemas import RutaSchema
+from app.contexts.rutas.service import RutaService
 
-rutas_bp = Blueprint('rutas', __name__)
+rutas_bp = Blueprint('rutas', __name__, url_prefix='/api/rutas')
 service = RutaService()
 
-@rutas_bp.route('/', methods=['GET'])
-def get_rutas():
-    rutas = service.get_rutas()
-    return jsonify([r for r in rutas]), 200
-
 @rutas_bp.route('/', methods=['POST'])
-def create_ruta():
-    data = request.json
-    schema = RutaSchema(**data)
-    result = service.create_ruta(schema.dict())
-    return jsonify({'inserted_id': str(result.inserted_id)}), 201
+def crear_ruta():
+    try:
+        data = request.get_json()
+        ruta = service.crear_ruta(data)
+        return jsonify(ruta), 201
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @rutas_bp.route('/<ruta_id>', methods=['GET'])
-def get_ruta(ruta_id):
-    ruta = service.get_ruta(ruta_id)
-    if not ruta:
-        return jsonify({'error': 'Not found'}), 404
-    return jsonify(ruta), 200
+def obtener_ruta(ruta_id):
+    try:
+        ruta = service.obtener_ruta(ruta_id)
+        if not ruta:
+            return jsonify({"error": "Ruta no encontrada"}), 404
+        return jsonify(ruta), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@rutas_bp.route('/codigo/<codigo_ruta>', methods=['GET'])
+def obtener_por_codigo(codigo_ruta):
+    try:
+        ruta = service.obtener_por_codigo(codigo_ruta)
+        if not ruta:
+            return jsonify({"error": "Ruta no encontrada"}), 404
+        return jsonify(ruta), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@rutas_bp.route('/codigo/<codigo_ruta>/activa', methods=['GET'])
+def obtener_version_activa(codigo_ruta):
+    try:
+        ruta = service.obtener_version_activa(codigo_ruta)
+        if not ruta:
+            return jsonify({"error": "No hay versión activa"}), 404
+        return jsonify(ruta), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@rutas_bp.route('/', methods=['GET'])
+def listar_rutas():
+    try:
+        limit = int(request.args.get('limit', 100))
+        skip = int(request.args.get('skip', 0))
+        rutas = service.listar_rutas(limit=limit, skip=skip)
+        return jsonify(rutas), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@rutas_bp.route('/activas', methods=['GET'])
+def listar_activas():
+    try:
+        rutas = service.listar_activas()
+        return jsonify(rutas), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @rutas_bp.route('/<ruta_id>', methods=['PUT'])
-def update_ruta(ruta_id):
-    data = request.json
-    result = service.update_ruta(ruta_id, data)
-    return jsonify({'modified_count': result.modified_count}), 200
+def actualizar_ruta(ruta_id):
+    try:
+        data = request.get_json()
+        ruta = service.actualizar_ruta(ruta_id, data)
+        if not ruta:
+            return jsonify({"error": "Ruta no encontrada"}), 404
+        return jsonify(ruta), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @rutas_bp.route('/<ruta_id>', methods=['DELETE'])
-def delete_ruta(ruta_id):
-    result = service.delete_ruta(ruta_id)
-    return jsonify({'deleted_count': result.deleted_count}), 200
+def eliminar_ruta(ruta_id):
+    try:
+        eliminado = service.eliminar_ruta(ruta_id)
+        if not eliminado:
+            return jsonify({"error": "Ruta no encontrada"}), 404
+        return jsonify({"mensaje": "Ruta eliminada"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@rutas_bp.route('/codigo/<codigo_ruta>/nueva-version', methods=['POST'])
+def crear_nueva_version(codigo_ruta):
+    try:
+        data = request.get_json()
+        nueva_ruta = service.crear_nueva_version(codigo_ruta, data)
+        return jsonify(nueva_ruta), 201
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@rutas_bp.route('/codigo/<codigo_ruta>/historial', methods=['GET'])
+def obtener_historial(codigo_ruta):
+    try:
+        historial = service.obtener_historial(codigo_ruta)
+        return jsonify(historial), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@rutas_bp.route('/<ruta_id>/marcar-desviada', methods=['PUT'])
+def marcar_desviada(ruta_id):
+    try:
+        ruta = service.marcar_desviada(ruta_id)
+        if not ruta:
+            return jsonify({"error": "Ruta no encontrada"}), 404
+        return jsonify(ruta), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
