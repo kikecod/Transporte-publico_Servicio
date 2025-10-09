@@ -1,0 +1,25 @@
+from flask import Flask
+from .config import get_config
+from .extensions import db, redis_client
+from .common.errors import register_error_handlers
+from .middleware.rate_limit import limiter
+from .contexts.rutas.api import rutas_bp
+from .contexts.vehiculos.api import vehiculos_bp
+from .contexts.pasajeros.api import pasajeros_bp
+from .contexts.monitoreo.api import monitoreo_bp
+
+def create_app(config_name=None):
+    app = Flask(__name__)
+    app.config.from_object(get_config(config_name))
+    db.init_app(app)
+    redis_client.init_app(app)
+    limiter.init_app(app)
+    register_error_handlers(app)
+    app.register_blueprint(rutas_bp, url_prefix='/api/rutas')
+    app.register_blueprint(vehiculos_bp, url_prefix='/api/vehiculos')
+    app.register_blueprint(pasajeros_bp, url_prefix='/api/pasajeros')
+    app.register_blueprint(monitoreo_bp, url_prefix='/api/monitoreo')
+    @app.route('/health')
+    def health():
+        return {'status': 'ok'}, 200
+    return app

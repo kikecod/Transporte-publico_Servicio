@@ -1,0 +1,12 @@
+Flask
+Flask-PyMongo
+Flask-Cors
+Flask-SSE
+pymongo
+redis
+python-dotenv
+pydantic
+APScheduler
+rq
+Flask-Limiter
+gunicorn
