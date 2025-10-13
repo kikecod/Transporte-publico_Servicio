@@ -1,4 +1,5 @@
 from flask import Flask
+from flask_cors import CORS
 from .config import get_config
 from .extensions import db, redis_client
 from .common.errors import register_error_handlers
@@ -14,6 +15,10 @@ from .contexts.buses.api import buses_bp
 def create_app(config_name=None):
     app = Flask(__name__)
     app.config.from_object(get_config(config_name))
+    
+    # Configurar CORS para permitir requests desde el frontend
+    CORS(app, origins=['http://localhost:3000'])
+    
     db.init_app(app)
     redis_client.init_app(app)
     limiter.init_app(app)
