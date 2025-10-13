@@ -1,25 +1,74 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Search, Route, Edit, Trash2, MapPin } from 'lucide-react';
+import { Plus, Search, Route, Edit, Trash2, MapPin, Map } from 'lucide-react';
 import { rutasService, paradasService } from '../services/transporteService';
+import MapaRuta from './MapaRuta';
 
 const Rutas = () => {
   const [rutas, setRutas] = useState([]);
   const [paradas, setParadas] = useState([]);
+  
+  // Paleta de colores predefinidos para las rutas
+  const colorPalette = [
+    '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FECA57',
+    '#FF9FF3', '#54A0FF', '#5F27CD', '#00D2D3', '#FF9F43',
+    '#10AC84', '#EE5A24', '#0984E3', '#6C5CE7', '#A29BFE',
+    '#FD79A8', '#E17055', '#00B894', '#00CEC9', '#81C784'
+  ];
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editingRuta, setEditingRuta] = useState(null);
+  const [showMapModal, setShowMapModal] = useState(false);
+  const [selectedRutaForMap, setSelectedRutaForMap] = useState(null);
+  const [rutaColors, setRutaColors] = useState({});
   const [formData, setFormData] = useState({
     nombreRuta: '',
     codigoRuta: '',
     descripcion: '',
-    paradasSeleccionadas: []
+    paradasSeleccionadas: [],
+    color: '#4ECDC4'
   });
 
   useEffect(() => {
     fetchRutas();
     fetchParadas();
   }, []);
+
+  // Función para generar un color aleatorio
+  const generateRandomColor = () => {
+    const colors = [
+      '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FECA57',
+      '#FF9FF3', '#54A0FF', '#5F27CD', '#00D2D3', '#FF9F43',
+      '#10AC84', '#EE5A24', '#0984E3', '#6C5CE7', '#A29BFE',
+      '#FD79A8', '#E17055', '#00B894', '#00CEC9', '#6C5CE7'
+    ];
+    return colors[Math.floor(Math.random() * colors.length)];
+  };
+
+  // Función para obtener el color de una ruta
+  const getRutaColor = (ruta) => {
+    // Si la ruta tiene color guardado, usarlo
+    if (ruta.color) {
+      return ruta.color;
+    }
+    
+    // Fallback: si no tiene color, usar uno de los colores predefinidos o generar uno
+    if (!rutaColors[ruta._id]) {
+      const newColor = generateRandomColor();
+      setRutaColors(prev => ({
+        ...prev,
+        [ruta._id]: newColor
+      }));
+      return newColor;
+    }
+    return rutaColors[ruta._id];
+  };
+
+  // Función para abrir el mapa de una ruta
+  const handleViewMap = (ruta) => {
+    setSelectedRutaForMap(ruta);
+    setShowMapModal(true);
+  };
 
   const fetchRutas = async () => {
     try {
@@ -49,6 +98,7 @@ const Rutas = () => {
         nombreRuta: formData.nombreRuta,
         codigoRuta: formData.codigoRuta,
         descripcion: formData.descripcion,
+        color: formData.color,
         paradasOrdenadas: formData.paradasSeleccionadas.map((paradaId, index) => ({
           idParada: paradaId,
           orden: index + 1
@@ -75,7 +125,8 @@ const Rutas = () => {
       nombreRuta: ruta.nombreRuta,
       codigoRuta: ruta.codigoRuta,
       descripcion: ruta.descripcion || '',
-      paradasSeleccionadas: ruta.paradasOrdenadas?.map(p => p.idParada) || []
+      paradasSeleccionadas: ruta.paradasOrdenadas?.map(p => p.idParada) || [],
+      color: ruta.color || '#4ECDC4'
     });
     setShowModal(true);
   };
@@ -96,7 +147,8 @@ const Rutas = () => {
       nombreRuta: '',
       codigoRuta: '',
       descripcion: '',
-      paradasSeleccionadas: []
+      paradasSeleccionadas: [],
+      color: '#4ECDC4'
     });
     setEditingRuta(null);
   };
@@ -198,7 +250,13 @@ const Rutas = () => {
                     <tr key={ruta._id}>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex items-center">
-                          <Route className="h-5 w-5 text-gray-400 mr-3" />
+                          <div className="flex items-center mr-3">
+                            <div 
+                              className="w-3 h-3 rounded-full mr-2"
+                              style={{ backgroundColor: getRutaColor(ruta) }}
+                            ></div>
+                            <Route className="h-5 w-5 text-gray-400" />
+                          </div>
                           <div>
                             <div className="text-sm font-medium text-gray-900">
                               {ruta.nombreRuta}
@@ -230,18 +288,30 @@ const Rutas = () => {
                         v{ruta.version || 1}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                        <button
-                          onClick={() => handleEdit(ruta)}
-                          className="text-primary-600 hover:text-primary-900 mr-3"
-                        >
-                          <Edit className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(ruta._id)}
-                          className="text-red-600 hover:text-red-900"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex items-center justify-end space-x-2">
+                          <button
+                            onClick={() => handleViewMap(ruta)}
+                            className="inline-flex items-center px-2 py-1 text-xs font-medium text-blue-600 bg-blue-50 rounded hover:bg-blue-100 hover:text-blue-700"
+                            title="Ver en mapa"
+                          >
+                            <Map className="h-3 w-3 mr-1" />
+                            Ver en mapa
+                          </button>
+                          <button
+                            onClick={() => handleEdit(ruta)}
+                            className="text-primary-600 hover:text-primary-900"
+                            title="Editar ruta"
+                          >
+                            <Edit className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => handleDelete(ruta._id)}
+                            className="text-red-600 hover:text-red-900"
+                            title="Eliminar ruta"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -295,6 +365,39 @@ const Rutas = () => {
                     value={formData.descripcion}
                     onChange={(e) => setFormData({ ...formData, descripcion: e.target.value })}
                   />
+                </div>
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Color de la Ruta
+                  </label>
+                  <div className="flex flex-wrap gap-2 mb-3">
+                    {colorPalette.map((color) => (
+                      <button
+                        key={color}
+                        type="button"
+                        className={`w-8 h-8 rounded-full border-2 hover:scale-110 transition-transform ${
+                          formData.color === color 
+                            ? 'border-gray-800 ring-2 ring-gray-300' 
+                            : 'border-gray-300 hover:border-gray-400'
+                        }`}
+                        style={{ backgroundColor: color }}
+                        onClick={() => setFormData({ ...formData, color })}
+                        title={`Seleccionar color ${color}`}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <input
+                      type="color"
+                      value={formData.color}
+                      onChange={(e) => setFormData({ ...formData, color: e.target.value })}
+                      className="w-12 h-8 border border-gray-300 rounded cursor-pointer"
+                      title="Selector de color personalizado"
+                    />
+                    <span className="text-sm text-gray-600">
+                      Color actual: {formData.color}
+                    </span>
+                  </div>
                 </div>
                 <div className="mb-4">
                   <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -368,6 +471,20 @@ const Rutas = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal del mapa */}
+      {showMapModal && selectedRutaForMap && (
+        <MapaRuta
+          ruta={selectedRutaForMap}
+          paradas={paradas}
+          isOpen={showMapModal}
+          onClose={() => {
+            setShowMapModal(false);
+            setSelectedRutaForMap(null);
+          }}
+          color={getRutaColor(selectedRutaForMap)}
+        />
       )}
     </div>
   );

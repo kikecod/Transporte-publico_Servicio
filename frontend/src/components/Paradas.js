@@ -176,7 +176,7 @@ const Paradas = () => {
                         {parada.codigoParada}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {parada.ubicacion.coordinates[1].toFixed(4)}, {parada.ubicacion.coordinates[0].toFixed(4)}
+                        {parada.ubicacion.coordinates[0]}, {parada.ubicacion.coordinates[1]}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                         {new Date(parada.fechaCreacion).toLocaleDateString()}
