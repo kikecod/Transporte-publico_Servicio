@@ -10,3 +10,6 @@ APScheduler
 rq
 Flask-Limiter
 gunicorn
+requests
+geopy
+bson

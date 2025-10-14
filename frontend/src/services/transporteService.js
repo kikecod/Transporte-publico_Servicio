@@ -102,6 +102,9 @@ export const busesService = {
 
 // Servicio para gestionar Vehículos en tiempo real
 export const vehiculosService = {
+  // Obtener todos los vehículos activos
+  getAllLive: () => api.get('/vehiculos/live').then(response => ({ data: response.data })),
+  
   // Obtener estado en tiempo real
   getLive: (id) => api.get(`/vehiculos/${id}/live`),
   
@@ -115,7 +118,13 @@ export const vehiculosService = {
   update: (id, vehiculo) => api.put(`/vehiculos/${id}`, vehiculo),
   
   // Eliminar vehículo
-  delete: (id) => api.delete(`/vehiculos/${id}`)
+  delete: (id) => api.delete(`/vehiculos/${id}`),
+  
+  // Stream de actualizaciones en vivo (SSE)
+  stream: () => {
+    const baseURL = api.defaults.baseURL || 'http://localhost:5001/api';
+    return new EventSource(`${baseURL}/vehiculos/stream`);
+  }
 };
 
 // Servicio para gestionar Pasajeros

@@ -3,7 +3,7 @@ import { Car, MapPin, Activity, Clock, Map } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
-import { vehiculosService, busesService, paradasService, rutasService } from '../services/transporteService';
+import { vehiculosService, paradasService, rutasService } from '../services/transporteService';
 
 // Configuración de iconos para Leaflet
 delete L.Icon.Default.prototype._getIconUrl;
@@ -46,53 +46,205 @@ const paradaIcon = new L.Icon({
 
 const Vehiculos = () => {
   const [vehiculos, setVehiculos] = useState([]);
-  const [buses, setBuses] = useState([]);
   const [paradas, setParadas] = useState([]);
   const [rutas, setRutas] = useState([]);
   const [rutasConCoordenadas, setRutasConCoordenadas] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [selectedVehiculo, setSelectedVehiculo] = useState(null);
-  const [liveData, setLiveData] = useState({});
   const [showMap, setShowMap] = useState(false);
   const [mapCenter, setMapCenter] = useState([-16.5000, -68.1193]); // La Paz por defecto
+  const [eventSource, setEventSource] = useState(null);
 
   useEffect(() => {
     fetchData();
-    // Simular datos de vehículos en tiempo real
-    const interval = setInterval(() => {
-      updateLiveData();
-    }, 5000);
-
-    return () => clearInterval(interval);
+    setupSSE();
+    
+    return () => {
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
   }, []);
 
   const fetchData = async () => {
     try {
       setLoading(true);
-      // Cargar buses, paradas y rutas en paralelo
-      const [busesResponse, paradasResponse, rutasResponse] = await Promise.all([
-        busesService.getAll(),
+      await fetchRealData();
+    } catch (error) {
+      console.error('Error al cargar datos:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchRealData = async () => {
+    try {
+      // Cargar vehículos reales, paradas y rutas en paralelo
+      const [vehiculosResponse, paradasResponse, rutasResponse] = await Promise.all([
+        vehiculosService.getAllLive(),
         paradasService.getAll(),
         rutasService.getActivas()
       ]);
       
-      const busesData = busesResponse.data.data || [];
+      const vehiculosData = vehiculosResponse.data || [];
       const paradasData = paradasResponse.data.data || [];
       const rutasData = rutasResponse.data.data || [];
       
-      setBuses(busesData);
+      // Transformar y filtrar datos de vehículos para mostrar solo los activos de Redis
+      const vehiculosTransformados = vehiculosData
+        .filter(v => {
+          // Filtrar solo vehículos de simulación (con prefijo SIM_) y ubicación GPS
+          const esSimulacion = v.id?.startsWith('SIM_') || v._id?.startsWith('SIM_');
+          const tieneUbicacion = v.ubicacion?.coordinates && 
+                                Array.isArray(v.ubicacion.coordinates) && 
+                                v.ubicacion.coordinates.length >= 2;
+          
+          // Verificar que tenga timestamp de actualización reciente (últimos 10 minutos)
+          const ultimaActualizacion = new Date(v.ultima_actualizacion || v.ultimaActualizacion);
+          const ahora = new Date();
+          const diferenciaMinutos = (ahora - ultimaActualizacion) / (1000 * 60);
+          
+          return esSimulacion && tieneUbicacion && diferenciaMinutos < 10; // Solo simulación con GPS reciente
+        })
+        .map(v => ({
+          _id: v.id || v._id,
+          codigoBus: v.codigoBus || `BUS-${v.placa}`,
+          placa: v.placa,
+          modelo: v.modelo || 'Modelo Genérico',
+          ubicacionActual: v.ubicacion || v.ubicacionActual,
+          rutaAsignada: v.rutaAsignada,
+          paradaCercana: v.paradaCercana || 'En tránsito',
+          velocidad: v.velocidad || 0,
+          pasajeros: v.pasajeros || 0,
+          capacidad: v.capacidad || 40,
+          ultimaActualizacion: new Date(v.ultima_actualizacion || v.ultimaActualizacion),
+          estado: v.estado || 'operativo',
+          combustible: v.combustible || 100,
+          temperatura: v.temperatura || 85,
+          puntoEnRuta: v.puntoEnRuta || 0
+        }));
+      
+      setVehiculos(vehiculosTransformados);
       setParadas(paradasData);
       setRutas(rutasData);
       
       // Procesar rutas con sus coordenadas
       await processRutasConCoordenadas(rutasData, paradasData);
       
-      // Simular datos de vehículos activos usando las rutas
-      generateVehiculosFromRutas(busesData, rutasData, paradasData);
+      // Calcular centro del mapa
+      if (vehiculosTransformados.length > 0) {
+        const validVehiculos = vehiculosTransformados.filter(v => 
+          v.ubicacionActual?.coordinates && 
+          Array.isArray(v.ubicacionActual.coordinates) && 
+          v.ubicacionActual.coordinates.length >= 2
+        );
+        
+        if (validVehiculos.length > 0) {
+          const avgLat = validVehiculos.reduce((sum, v) => 
+            sum + v.ubicacionActual.coordinates[0], 0) / validVehiculos.length;
+          const avgLng = validVehiculos.reduce((sum, v) => 
+            sum + v.ubicacionActual.coordinates[1], 0) / validVehiculos.length;
+          setMapCenter([avgLat, avgLng]);
+        }
+      }
     } catch (error) {
-      console.error('Error al cargar datos:', error);
-    } finally {
-      setLoading(false);
+      console.error('Error cargando datos reales:', error);
+      throw error;
+    }
+  };
+
+  const setupSSE = () => {
+    try {
+      const es = vehiculosService.stream();
+      
+      es.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          
+          if (data.type === 'vehiculos_update') {
+            // Filtrar y actualizar solo vehículos activos de simulación en Redis
+            const vehiculosActualizados = data.data
+              .filter(v => {
+                // Filtrar solo vehículos de simulación con prefijo SIM_
+                const esSimulacion = v.id?.startsWith('SIM_') || v._id?.startsWith('SIM_');
+                const tieneUbicacion = v.ubicacion?.coordinates && 
+                                      Array.isArray(v.ubicacion.coordinates) && 
+                                      v.ubicacion.coordinates.length >= 2;
+                
+                // Solo vehículos con datos de simulación (actualizaciones recientes)
+                const ultimaActualizacion = new Date(v.ultima_actualizacion || Date.now());
+                const ahora = new Date();
+                const diferenciaMinutos = (ahora - ultimaActualizacion) / (1000 * 60);
+                
+                return esSimulacion && tieneUbicacion && diferenciaMinutos < 10;
+              })
+              .map(v => ({
+                _id: v.id || v._id,
+                codigoBus: v.codigoBus || `BUS-${v.placa}`,
+                placa: v.placa,
+                modelo: v.modelo || 'Modelo Genérico',
+                ubicacionActual: v.ubicacion || v.ubicacionActual,
+                rutaAsignada: v.rutaAsignada,
+                paradaCercana: v.paradaCercana || 'En tránsito',
+                velocidad: v.velocidad || 0,
+                pasajeros: v.pasajeros || 0,
+                capacidad: v.capacidad || 40,
+                ultimaActualizacion: new Date(v.ultima_actualizacion || Date.now()),
+              estado: v.estado || 'operativo',
+              combustible: v.combustible || 100,
+              temperatura: v.temperatura || 85,
+              puntoEnRuta: v.puntoEnRuta || 0
+            }));
+            
+            setVehiculos(vehiculosActualizados);
+          }
+        } catch (error) {
+          console.error('Error procesando SSE:', error);
+        }
+      };
+      
+      es.onerror = (error) => {
+        console.error('Error en SSE:', error);
+        es.close();
+        // Reconectar después de 10 segundos
+        setTimeout(() => {
+          setupSSE();
+        }, 10000);
+      };
+      
+      setEventSource(es);
+    } catch (error) {
+      console.error('Error configurando SSE:', error);
+      // Fallback a polling
+      const interval = setInterval(async () => {
+        try {
+          const response = await vehiculosService.getAllLive();
+          const vehiculosData = response.data || [];
+          
+          const vehiculosTransformados = vehiculosData.map(v => ({
+            _id: v.id || v._id,
+            codigoBus: v.codigoBus || `BUS-${v.placa}`,
+            placa: v.placa,
+            modelo: v.modelo || 'Modelo Genérico',
+            ubicacionActual: v.ubicacion || v.ubicacionActual,
+            rutaAsignada: v.rutaAsignada,
+            paradaCercana: v.paradaCercana || 'En tránsito',
+            velocidad: v.velocidad || 0,
+            pasajeros: v.pasajeros || 0,
+            capacidad: v.capacidad || 40,
+            ultimaActualizacion: new Date(v.ultima_actualizacion || Date.now()),
+            estado: v.estado || 'operativo',
+            combustible: v.combustible || 100,
+            temperatura: v.temperatura || 85,
+            puntoEnRuta: v.puntoEnRuta || 0
+          }));
+          
+          setVehiculos(vehiculosTransformados);
+        } catch (error) {
+          console.error('Error en polling:', error);
+        }
+      }, 10000);
+      
+      return () => clearInterval(interval);
     }
   };
 
@@ -180,181 +332,6 @@ const Vehiculos = () => {
     }
   };
 
-  const generateVehiculosFromRutas = (busesData, rutasData, paradasData) => {
-    if (rutasConCoordenadas.length === 0) {
-      // Fallback al método anterior si no hay rutas procesadas
-      generateVehiculosFromParadas(busesData, paradasData);
-      return;
-    }
-
-    const vehiculosActivos = busesData
-      .filter(bus => bus.estado === 'operativo')
-      .map(bus => {
-        // Asignar una ruta aleatoria al bus
-        const rutaAsignada = rutasConCoordenadas[Math.floor(Math.random() * rutasConCoordenadas.length)];
-        
-        if (!rutaAsignada || !rutaAsignada.coordinates || rutaAsignada.coordinates.length === 0) {
-          return null;
-        }
-
-        // Seleccionar un punto aleatorio en la ruta
-        const puntoEnRuta = Math.floor(Math.random() * rutaAsignada.coordinates.length);
-        const coordenadaEnRuta = rutaAsignada.coordinates[puntoEnRuta];
-        
-        // Encontrar la parada más cercana
-        let paradaCercana = null;
-        if (rutaAsignada.paradas && rutaAsignada.paradas.length > 0) {
-          paradaCercana = rutaAsignada.paradas[Math.floor(Math.random() * rutaAsignada.paradas.length)];
-        }
-        
-        return {
-          _id: bus._id,
-          codigoBus: bus.codigoBus,
-          placa: bus.placa,
-          modelo: bus.modelo,
-          ubicacionActual: {
-            type: 'Point',
-            coordinates: [
-              coordenadaEnRuta[0], // lng (Leaflet usa [lat, lng], nosotros guardamos [lng, lat])
-              coordenadaEnRuta[1]  // lat
-            ]
-          },
-          rutaAsignada: rutaAsignada,
-          paradaCercana: paradaCercana?.nombreParada || 'En tránsito',
-          puntoEnRuta: puntoEnRuta,
-          velocidad: Math.floor(Math.random() * 60) + 10, // 10-70 km/h
-          pasajeros: Math.floor(Math.random() * bus.capacidad),
-          capacidad: bus.capacidad,
-          ultimaActualizacion: new Date(),
-          estado: Math.random() > 0.8 ? 'parado' : 'en_ruta',
-          combustible: Math.floor(Math.random() * 100),
-          temperatura: Math.floor(Math.random() * 30) + 15 // 15-45°C
-        };
-      })
-      .filter(v => v !== null);
-    
-    setVehiculos(vehiculosActivos);
-
-    // Calcular centro del mapa basado en las ubicaciones de los vehículos
-    if (vehiculosActivos.length > 0) {
-      const avgLng = vehiculosActivos.reduce((sum, v) => sum + v.ubicacionActual.coordinates[0], 0) / vehiculosActivos.length;
-      const avgLat = vehiculosActivos.reduce((sum, v) => sum + v.ubicacionActual.coordinates[1], 0) / vehiculosActivos.length;
-      setMapCenter([avgLng, avgLat]);
-    }
-  };
-
-  const generateVehiculosFromParadas = (busesData, paradasData) => {
-    const paradasConCoordenadas = paradasData.filter(parada => 
-      parada.ubicacion?.coordinates && 
-      Array.isArray(parada.ubicacion.coordinates) && 
-      parada.ubicacion.coordinates.length >= 2 &&
-      typeof parada.ubicacion.coordinates[0] === 'number' &&
-      typeof parada.ubicacion.coordinates[1] === 'number'
-    );
-
-    if (paradasConCoordenadas.length === 0) return;
-
-    const vehiculosActivos = busesData
-      .filter(bus => bus.estado === 'operativo')
-      .map(bus => {
-        // Seleccionar una parada aleatoria para ubicar el bus
-        const paradaAleatoria = paradasConCoordenadas[Math.floor(Math.random() * paradasConCoordenadas.length)];
-        
-        // Agregar un pequeño offset aleatorio para simular movimiento cerca de la parada
-        const offsetLng = (Math.random() - 0.5) * 0.002; // ±0.001 grados
-        const offsetLat = (Math.random() - 0.5) * 0.002; // ±0.001 grados
-        
-        return {
-          _id: bus._id,
-          codigoBus: bus.codigoBus,
-          placa: bus.placa,
-          modelo: bus.modelo,
-          ubicacionActual: {
-            type: 'Point',
-            coordinates: [
-              paradaAleatoria.ubicacion.coordinates[0] + offsetLng, // lng
-              paradaAleatoria.ubicacion.coordinates[1] + offsetLat  // lat
-            ]
-          },
-          paradaCercana: paradaAleatoria.nombreParada,
-          velocidad: Math.floor(Math.random() * 60) + 10, // 10-70 km/h
-          pasajeros: Math.floor(Math.random() * bus.capacidad),
-          capacidad: bus.capacidad,
-          ultimaActualizacion: new Date(),
-          estado: Math.random() > 0.8 ? 'parado' : 'en_ruta',
-          combustible: Math.floor(Math.random() * 100),
-          temperatura: Math.floor(Math.random() * 30) + 15 // 15-45°C
-        };
-      });
-    
-    setVehiculos(vehiculosActivos);
-
-    // Calcular centro del mapa basado en las ubicaciones de los vehículos
-    if (vehiculosActivos.length > 0) {
-      const avgLng = vehiculosActivos.reduce((sum, v) => sum + v.ubicacionActual.coordinates[0], 0) / vehiculosActivos.length;
-      const avgLat = vehiculosActivos.reduce((sum, v) => sum + v.ubicacionActual.coordinates[1], 0) / vehiculosActivos.length;
-      setMapCenter([avgLng, avgLat]);
-    }
-  };
-
-
-
-  const updateLiveData = () => {
-    setVehiculos(prev => prev.map(vehiculo => {
-      let nuevaUbicacion = vehiculo.ubicacionActual;
-      let nuevoPuntoEnRuta = vehiculo.puntoEnRuta;
-      let nuevaParadaCercana = vehiculo.paradaCercana;
-
-      // Si el vehículo tiene una ruta asignada, moverlo a lo largo de la ruta
-      if (vehiculo.rutaAsignada && vehiculo.rutaAsignada.coordinates && vehiculo.rutaAsignada.coordinates.length > 0) {
-        const rutaCoords = vehiculo.rutaAsignada.coordinates;
-        const velocidadNormalizada = vehiculo.velocidad / 100; // Factor de velocidad
-        
-        // Avanzar en la ruta basado en la velocidad (más rápido = más avance)
-        const avance = Math.floor(velocidadNormalizada * 3) + 1; // 1-3 puntos de avance
-        nuevoPuntoEnRuta = (vehiculo.puntoEnRuta + avance) % rutaCoords.length;
-        
-        const nuevaCoordenada = rutaCoords[nuevoPuntoEnRuta];
-        nuevaUbicacion = {
-          type: 'Point',
-          coordinates: [
-            nuevaCoordenada[0], // lng
-            nuevaCoordenada[1]  // lat
-          ]
-        };
-
-        // Actualizar parada cercana basada en la posición en la ruta
-        if (vehiculo.rutaAsignada.paradas && vehiculo.rutaAsignada.paradas.length > 0) {
-          const progreso = nuevoPuntoEnRuta / rutaCoords.length;
-          const indiceParada = Math.floor(progreso * vehiculo.rutaAsignada.paradas.length);
-          const paradaIndex = Math.min(indiceParada, vehiculo.rutaAsignada.paradas.length - 1);
-          nuevaParadaCercana = vehiculo.rutaAsignada.paradas[paradaIndex]?.nombreParada || 'En tránsito';
-        }
-      } else {
-        // Fallback: movimiento aleatorio sutil
-        nuevaUbicacion = {
-          type: 'Point',
-          coordinates: [
-            vehiculo.ubicacionActual.coordinates[0] + (Math.random() - 0.5) * 0.0005,
-            vehiculo.ubicacionActual.coordinates[1] + (Math.random() - 0.5) * 0.0005
-          ]
-        };
-      }
-
-      return {
-        ...vehiculo,
-        ubicacionActual: nuevaUbicacion,
-        puntoEnRuta: nuevoPuntoEnRuta,
-        paradaCercana: nuevaParadaCercana,
-        velocidad: Math.max(5, vehiculo.velocidad + (Math.random() - 0.5) * 10),
-        pasajeros: Math.max(0, Math.min(vehiculo.capacidad, vehiculo.pasajeros + Math.floor((Math.random() - 0.5) * 3))),
-        ultimaActualizacion: new Date(),
-        combustible: Math.max(0, vehiculo.combustible - Math.random() * 1),
-        estado: vehiculo.velocidad < 10 ? 'parado' : 'en_ruta'
-      };
-    }));
-  };
-
   const getEstadoColor = (estado) => {
     switch (estado) {
       case 'en_ruta':
@@ -388,20 +365,29 @@ const Vehiculos = () => {
       {/* Header */}
       <div className="mb-6 flex justify-between items-center">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Monitoreo de Vehículos en Tiempo Real</h1>
+          <div className="flex items-center space-x-3">
+            <h1 className="text-2xl font-bold text-gray-900">Monitoreo de Vehículos en Tiempo Real</h1>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+              🟢 Solo Simulación GPS
+            </span>
+          </div>
           <p className="mt-1 text-sm text-gray-600">
-            Seguimiento en vivo de la flota activa
+            Mostrando solo vehículos activos con GPS en tiempo real ({vehiculos.length} activos)
+            {eventSource && ' • Conectado via SSE'}
+            {!eventSource && ' • Actualizando via API'}
           </p>
         </div>
-        <button
-          onClick={() => setShowMap(!showMap)}
-          className={`inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white ${
-            showMap ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'
-          } focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500`}
-        >
-          <Map className="w-4 h-4 mr-2" />
-          {showMap ? 'Ocultar Mapa' : 'Ver en Mapa'}
-        </button>
+        <div className="flex items-center space-x-3">
+          <button
+            onClick={() => setShowMap(!showMap)}
+            className={`inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white ${
+              showMap ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'
+            } focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500`}
+          >
+            <Map className="w-4 h-4 mr-2" />
+            {showMap ? 'Ocultar Mapa' : 'Ver en Mapa'}
+          </button>
+        </div>
       </div>
 
       {/* Estadísticas generales */}
@@ -521,7 +507,7 @@ const Vehiculos = () => {
                   return (
                     <Marker
                       key={`parada-${parada._id}`}
-                      position={[parada.ubicacion.coordinates[0], parada.ubicacion.coordinates[1]]} // [lng, lat] para Leaflet
+                      position={[parada.ubicacion.coordinates[0], parada.ubicacion.coordinates[1]]} // [lat, lng] para Leaflet
                       icon={paradaIcon}
                     >
                       <Popup>
@@ -529,8 +515,8 @@ const Vehiculos = () => {
                           <div className="font-semibold text-purple-800">📍 {parada.nombreParada}</div>
                           <div className="text-gray-600">Código: {parada.codigoParada}</div>
                           <div className="text-gray-600 text-xs mt-1">
-                            Lng: {parada.ubicacion.coordinates[0]}, 
-                            Lat: {parada.ubicacion.coordinates[1]}
+                            Lat: {parada.ubicacion.coordinates[0]}, 
+                            Lng: {parada.ubicacion.coordinates[1]}
                           </div>
                         </div>
                       </Popup>
@@ -545,7 +531,7 @@ const Vehiculos = () => {
                   return (
                     <Marker
                       key={`vehiculo-${vehiculo._id}`}
-                      position={[vehiculo.ubicacionActual.coordinates[0], vehiculo.ubicacionActual.coordinates[1]]} // [lng, lat]
+                      position={[vehiculo.ubicacionActual.coordinates[0], vehiculo.ubicacionActual.coordinates[1]]} // [lat, lng]
                       icon={busIcon}
                     >
                       <Popup>
@@ -575,8 +561,8 @@ const Vehiculos = () => {
                             )}
                             <div className="text-xs text-gray-500 mt-2">
                               <strong>Coordenadas:</strong><br/>
-                              Lng: {vehiculo.ubicacionActual.coordinates[0]}<br/>
-                              Lat: {vehiculo.ubicacionActual.coordinates[1]}
+                              Lat: {vehiculo.ubicacionActual.coordinates[0]}<br/>
+                              Lng: {vehiculo.ubicacionActual.coordinates[1]}
                             </div>
                             <div className="text-xs text-gray-500">
                               Actualizado: {formatearTiempo(vehiculo.ultimaActualizacion)} ago
@@ -718,8 +704,8 @@ const Vehiculos = () => {
                             </div>
                           ) : (
                             <p className="text-sm font-medium text-gray-900">
-                              {vehiculo.ubicacionActual.coordinates[1].toFixed(4)}, 
-                              {vehiculo.ubicacionActual.coordinates[0].toFixed(4)}
+                              {vehiculo.ubicacionActual.coordinates[0].toFixed(4)}, 
+                              {vehiculo.ubicacionActual.coordinates[1].toFixed(4)}
                             </p>
                           )}
                           <p className="text-xs text-gray-500">
