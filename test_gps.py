@@ -170,8 +170,37 @@ def create_vehicle_data(bus, ruta, ubicacion, velocidad=None, paradas_coords=Non
         "ultima_actualizacion": datetime.utcnow().isoformat()
     }
 
-def send_to_backend(vehiculo_data, is_update=False):
-    """Envía datos al backend"""
+def save_to_monitoreo(mongo_db, vehiculo_data):
+    """Guarda el registro GPS en la colección monitoreo de MongoDB"""
+    try:
+        monitoreo_doc = {
+            "tipo": "gps_tracking",
+            "vehiculo_id": vehiculo_data.get('placa'),  # Usar placa como referencia
+            "bus_id": vehiculo_data.get('_id'),  # ID del bus en sistema
+            "codigoBus": vehiculo_data.get('codigoBus'),
+            "ruta": vehiculo_data.get('rutaAsignada', {}).get('nombreRuta'),
+            "ruta_id": vehiculo_data.get('ruta_id'),
+            "descripcion": f"Posición GPS: {vehiculo_data.get('paradaCercana', 'En ruta')}",
+            "ubicacion": vehiculo_data.get('ubicacion'),
+            "velocidad": vehiculo_data.get('velocidad'),
+            "estado": vehiculo_data.get('estado'),
+            "pasajeros": vehiculo_data.get('pasajeros'),
+            "combustible": vehiculo_data.get('combustible'),
+            "temperatura": vehiculo_data.get('temperatura'),
+            "paradaCercana": vehiculo_data.get('paradaCercana'),
+            "severidad": "info",  # Tracking normal
+            "fecha_hora": datetime.utcnow(),
+            "resuelto": True  # Los tracking GPS no necesitan resolución
+        }
+        
+        mongo_db.monitoreo.insert_one(monitoreo_doc)
+        return True
+    except Exception as e:
+        # No imprimir error para no saturar, solo retornar False
+        return False
+
+def send_to_backend(vehiculo_data, is_update=False, mongo_db=None):
+    """Envía datos al backend y guarda en MongoDB"""
     try:
         if is_update:
             # Para updates, usar el endpoint que actualiza directamente Redis
@@ -182,6 +211,9 @@ def send_to_backend(vehiculo_data, is_update=False):
             response = requests.post(url, json=vehiculo_data, timeout=1)  # Timeout reducido
             
         if response.status_code in [200, 201]:
+            # Si el envío fue exitoso, también guardar en MongoDB
+            if mongo_db is not None and is_update:  # Solo guardar updates (no el registro inicial)
+                save_to_monitoreo(mongo_db, vehiculo_data)
             return True
         elif response.status_code == 500 and 'DuplicateKeyError' in response.text:
             # Si el vehículo ya existe, intentar actualizar en su lugar
@@ -190,6 +222,8 @@ def send_to_backend(vehiculo_data, is_update=False):
             response = requests.put(url, json=vehiculo_data, timeout=1)
             if response.status_code in [200, 201]:
                 print(f"   ✅ Vehículo actualizado exitosamente")
+                if mongo_db is not None:
+                    save_to_monitoreo(mongo_db, vehiculo_data)
                 return True
             else:
                 print(f"   ❌ Error al actualizar: {response.status_code}")
@@ -202,7 +236,7 @@ def send_to_backend(vehiculo_data, is_update=False):
         print(f"   ❌ Error enviando datos: {e}")
         return False
 
-def simulate_bus_on_route(bus, ruta, paradas_dict, duration_minutes=30):
+def simulate_bus_on_route(bus, ruta, paradas_dict, duration_minutes=30, mongo_db=None):
     """Simula un bus en una ruta específica"""
     print(f"\n🚌 Iniciando simulación: {bus['placa']} en {ruta.get('nombreRuta', ruta.get('nombre', 'Ruta'))}")
     
@@ -232,7 +266,7 @@ def simulate_bus_on_route(bus, ruta, paradas_dict, duration_minutes=30):
     vehiculo_data = create_vehicle_data(bus, ruta, initial_location, initial_speed, paradas_coords, paradas_dict)
     
     # Registrar vehículo en backend
-    if not send_to_backend(vehiculo_data, is_update=False):
+    if not send_to_backend(vehiculo_data, is_update=False, mongo_db=mongo_db):
         print(f"   ❌ No se pudo registrar vehículo {bus['placa']}")
         return
         
@@ -278,8 +312,8 @@ def simulate_bus_on_route(bus, ruta, paradas_dict, duration_minutes=30):
             # Asegurar que usamos el mismo ID
             vehiculo_data['_id'] = vehiculo_id
             
-            # Enviar actualización
-            success = send_to_backend(vehiculo_data, is_update=True)
+            # Enviar actualización (ahora también guarda en MongoDB)
+            success = send_to_backend(vehiculo_data, is_update=True, mongo_db=mongo_db)
             
             # Mostrar progreso cada 5 actualizaciones (más frecuente para ver saltos)
             if success and i % 5 == 0:
@@ -350,6 +384,7 @@ def run_simulation(num_buses=3, duration_minutes=15):
         buses_to_simulate = buses[:num_buses]
         print(f"\n🎯 Simulando {len(buses_to_simulate)} buses por {duration_minutes} minutos")
         print(f"📊 Usando {len(rutas)} rutas disponibles")
+        print(f"💾 Guardando tracking GPS en colección 'monitoreo'")
         
         # Simular cada bus en una ruta
         for i, bus in enumerate(buses_to_simulate):
@@ -357,7 +392,8 @@ def run_simulation(num_buses=3, duration_minutes=15):
             ruta = rutas[i % len(rutas)]
             
             try:
-                simulate_bus_on_route(bus, ruta, paradas_dict, duration_minutes)
+                # Pasar la referencia de la base de datos para guardar en monitoreo
+                simulate_bus_on_route(bus, ruta, paradas_dict, duration_minutes, mongo_db=simulator.db)
             except KeyboardInterrupt:
                 print(f"\n🛑 Simulación interrumpida por el usuario")
                 break
@@ -366,6 +402,14 @@ def run_simulation(num_buses=3, duration_minutes=15):
                 continue
                 
         print("\n✅ Simulación completada!")
+        
+        # Mostrar estadísticas de monitoreo
+        try:
+            total_records = simulator.db.monitoreo.count_documents({"tipo": "gps_tracking"})
+            print(f"📊 Total de registros GPS guardados en monitoreo: {total_records}")
+        except Exception as e:
+            print(f"⚠️ No se pudo obtener estadísticas: {e}")
+        
         print("🧹 Limpiando datos de simulación...")
         
         # Limpiar datos de Redis
