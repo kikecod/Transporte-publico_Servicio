@@ -183,10 +183,19 @@ def send_to_backend(vehiculo_data, is_update=False):
             
         if response.status_code in [200, 201]:
             return True
+        elif response.status_code == 500 and 'DuplicateKeyError' in response.text:
+            # Si el vehículo ya existe, intentar actualizar en su lugar
+            print(f"   ⚠️ Vehículo ya existe, actualizando en su lugar...")
+            url = f"{API_BASE}/vehiculos/{vehiculo_data['_id']}"
+            response = requests.put(url, json=vehiculo_data, timeout=1)
+            if response.status_code in [200, 201]:
+                print(f"   ✅ Vehículo actualizado exitosamente")
+                return True
+            else:
+                print(f"   ❌ Error al actualizar: {response.status_code}")
+                return False
         else:
-            print(f"   ❌ Error API {response.status_code}: {response.text}")
-            print(f"   🔍 URL: {url}")
-            print(f"   📄 Data: {json.dumps(vehiculo_data, indent=2)}")
+            print(f"   ❌ Error API {response.status_code}: {response.text[:200]}...")
             return False
             
     except Exception as e:

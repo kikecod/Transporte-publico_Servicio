@@ -35,6 +35,8 @@ class VehiculoRepository:
             return []
 
     def create(self, data):
+        from pymongo.errors import DuplicateKeyError
+        
         # Solo guardar en Redis para vehículos simulados, no en MongoDB
         vehiculo_id = data.get('_id')
         if vehiculo_id:
@@ -42,10 +44,19 @@ class VehiculoRepository:
             return {"inserted_id": vehiculo_id}
         else:
             # Si no hay _id, crear en MongoDB y Redis
-            result = self.collection.insert_one(data)
-            data['_id'] = str(result.inserted_id)
-            self.redis.set(f"vehiculo:{data['_id']}", json.dumps(self._serialize(data)))
-            return result
+            try:
+                result = self.collection.insert_one(data)
+                data['_id'] = str(result.inserted_id)
+                self.redis.set(f"vehiculo:{data['_id']}", json.dumps(self._serialize(data)))
+                return result
+            except DuplicateKeyError as e:
+                # Si ya existe, buscar el documento y retornar su ID
+                existing = self.collection.find_one({"placa": data.get("placa")})
+                if existing:
+                    data['_id'] = str(existing['_id'])
+                    self.redis.set(f"vehiculo:{data['_id']}", json.dumps(self._serialize(data)))
+                    return {"inserted_id": str(existing['_id'])}
+                raise e
     
     def get_live(self, vehiculo_id):
         v = self.redis.get(f"vehiculo:{vehiculo_id}")
