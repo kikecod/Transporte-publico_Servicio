@@ -23,9 +23,9 @@ const Layout = ({ children }) => {
     { name: 'Rutas', href: '/rutas', icon: Route },
     { name: 'Buses', href: '/buses', icon: Bus },
     { name: 'Vehículos', href: '/vehiculos', icon: Car },
-    { name: 'Pasajeros', href: '/pasajeros', icon: Users },
-    { name: 'Viajes', href: '/viajes', icon: Navigation },
-    { name: 'Monitoreo', href: '/monitoreo', icon: Monitor },
+   { name: 'Pasajeros', href: '/pasajeros', icon: Users },
+    //{ name: 'Viajes', href: '/viajes', icon: Navigation },
+    //{ name: 'Monitoreo', href: '/monitoreo', icon: Monitor },
   ];
 
   return (
