@@ -171,8 +171,8 @@ const Rutas = () => {
   };
 
   const filteredRutas = rutas.filter(ruta =>
-    ruta.nombreRuta.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    ruta.codigoRuta.toLowerCase().includes(searchTerm.toLowerCase())
+    (ruta.nombreRuta?.toLowerCase() || '').includes(searchTerm.toLowerCase()) ||
+    (ruta.codigoRuta?.toLowerCase() || '').includes(searchTerm.toLowerCase())
   );
 
   return (
