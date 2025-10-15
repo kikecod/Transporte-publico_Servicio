@@ -295,7 +295,7 @@ const Paradas = () => {
                           type="number"
                           step="any"
                           required
-                          placeholder="-68.101152"
+                          placeholder="-16.499067"
                           className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-primary-500 focus:border-primary-500"
                           value={formData.longitud}
                           onChange={(e) => handleCoordinateChange('longitud', e.target.value)}
@@ -309,7 +309,7 @@ const Paradas = () => {
                           type="number"
                           step="any"
                           required
-                          placeholder="-16.499067"
+                          placeholder="-68.101152"
                           className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-primary-500 focus:border-primary-500"
                           value={formData.latitud}
                           onChange={(e) => handleCoordinateChange('latitud', e.target.value)}
