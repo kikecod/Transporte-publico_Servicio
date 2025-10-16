@@ -14,7 +14,8 @@ class RutaService:
             paradas_ordenadas=data.get('paradasOrdenadas', []),
             trayecto=data.get('trayecto'),
             version=data.get('version', 1),
-            estado=data.get('estado', 'activa')
+            estado=data.get('estado', 'activa'),
+            color=data.get('color', '#4ECDC4')
         )
         ruta_dict = ruta.to_dict()
         ruta_dict.pop('_id', None)

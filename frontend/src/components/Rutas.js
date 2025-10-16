@@ -115,7 +115,12 @@ const Rutas = () => {
       setShowModal(false);
       resetForm();
     } catch (error) {
-      console.error('Error al guardar ruta:', error);
+      console.error('❌ Error al guardar ruta:', error);
+      console.error('Detalles del error:', error.response?.data);
+      
+      // Mostrar mensaje de error al usuario
+      const errorMessage = error.response?.data?.message || error.response?.data?.error || 'Error desconocido';
+      alert(`Error al guardar la ruta: ${errorMessage}`);
     }
   };
 

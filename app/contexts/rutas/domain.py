@@ -1,7 +1,7 @@
 from datetime import datetime
 
 class Ruta:
-    def __init__(self, nombre_ruta, codigo_ruta, descripcion, paradas_ordenadas, trayecto=None, version=1, estado="activa", valido_desde=None, valido_hasta=None, ruta_id=None):
+    def __init__(self, nombre_ruta, codigo_ruta, descripcion, paradas_ordenadas, trayecto=None, version=1, estado="activa", valido_desde=None, valido_hasta=None, ruta_id=None, color=None):
         self.ruta_id = ruta_id
         self.nombre_ruta = nombre_ruta
         self.codigo_ruta = codigo_ruta
@@ -12,6 +12,7 @@ class Ruta:
         self.trayecto = trayecto
         self.valido_desde = valido_desde or datetime.utcnow().isoformat()
         self.valido_hasta = valido_hasta
+        self.color = color or '#4ECDC4'  # Color por defecto
     
     def to_dict(self):
         return {
@@ -24,5 +25,6 @@ class Ruta:
             'paradasOrdenadas': self.paradas_ordenadas,
             'trayecto': self.trayecto,
             'validoDesde': self.valido_desde,
-            'validoHasta': self.valido_hasta
+            'validoHasta': self.valido_hasta,
+            'color': self.color
         }

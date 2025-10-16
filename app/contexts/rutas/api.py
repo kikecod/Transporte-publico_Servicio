@@ -8,10 +8,14 @@ service = RutaService()
 def crear_ruta():
     try:
         data = request.get_json()
+        print(f"📥 Datos recibidos para crear ruta: {data}")  # Debug
         ruta = service.crear_ruta(data)
         return jsonify(ruta), 201
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        print(f"❌ Error al crear ruta: {str(e)}")  # Debug
+        import traceback
+        traceback.print_exc()  # Muestra el stack trace completo
+        return jsonify({"error": str(e), "message": "Error al crear la ruta"}), 500
 
 @rutas_bp.route('/<ruta_id>', methods=['GET'])
 def obtener_ruta(ruta_id):
